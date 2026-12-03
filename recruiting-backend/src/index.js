@@ -1,6 +1,9 @@
+import { interestPage, submitInterest } from './interest.js';
 import { testKey } from './crypto.js';
 export default { async fetch(request, env) {
  const path = new URL(request.url).pathname;
+ if (request.method === 'GET' && path === '/apply') return interestPage();
+ if (request.method === 'POST' && path === '/interest') { try { return await submitInterest(request,env); } catch { return new Response('Submission could not be completed. Please contact recruiting.',{status:503,headers:{'Cache-Control':'no-store','Content-Type':'text/plain; charset=utf-8'}}); } }
  const headers = {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
  if (request.method === 'GET' && (path === '/' || path === '/health')) {
  let database=false, storage=false;
@@ -8,7 +11,7 @@ export default { async fetch(request, env) {
  try { await env.DOCUMENTS.list({limit:1}); storage=true; } catch {}
  const emailConfigured=Boolean(env.RESEND_API_KEY);
  const encryption=await testKey(env);
- return new Response(JSON.stringify({service:'urbanfreight-recruiting',status:database&&storage&&emailConfigured&&encryption?'ready-for-testing':'configuration-required',database,storage,emailConfigured,encryption,applicationsEnabled:false}),{headers});
+ return new Response(JSON.stringify({service:'urbanfreight-recruiting',status:database&&storage&&emailConfigured&&encryption?'ready-for-testing':'configuration-required',database,storage,emailConfigured,encryption,turnstileConfigured:Boolean(env.TURNSTILE_SECRET_KEY),interestEnabled:env.INTEREST_ENABLED==='true',applicationsEnabled:false}),{headers});
  }
  return new Response(JSON.stringify({error:'Application intake is not enabled'}),{status:503,headers});
 } };

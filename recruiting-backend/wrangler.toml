@@ -7,3 +7,7 @@ workers_dev = true
 binding = "DB"
 database_name = "urbanfreight-recruiting"
 database_id = "9c74c683-f6d1-409f-b93f-05cda2ef40d6"
+
+[[r2_buckets]]
+binding = "DOCUMENTS"
+bucket_name = "urbanfreight-driver-documents"

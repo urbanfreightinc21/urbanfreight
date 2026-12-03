@@ -11,3 +11,10 @@ database_id = "9c74c683-f6d1-409f-b93f-05cda2ef40d6"
 [[r2_buckets]]
 binding = "DOCUMENTS"
 bucket_name = "urbanfreight-driver-documents"
+
+[vars]
+ACCESS_TEAM_DOMAIN = "https://super-frog-cb59.cloudflareaccess.com"
+ACCESS_AUD = "7726390789c927209cc5f25fc7e191dc1088604543a18496cdbf8d9cd492e29f"
+ADMIN_EMAILS = "dispatch@urbanfreightinc.com"
+FULL_APPLICATION_ENABLED = "false"
+FULL_SECURITY_APPROVED = "false"

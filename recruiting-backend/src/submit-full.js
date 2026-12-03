@@ -12,9 +12,9 @@ function fileType(b){
  if(b.length>=5&&String.fromCharCode(...b.slice(0,5))==='%PDF-')return 'application/pdf';
  return null;
 }
-export async function submitFull(request,env){
+export async function submitFull(request,env,internalTest=false){
  // Do not enable until authenticated review, scanning, retention and end-to-end tests are complete.
- if(env.FULL_APPLICATION_ENABLED!=='true'||env.FULL_SECURITY_APPROVED!=='true')return reply(503,{error:'Full application intake is not enabled.'});
+ if(!internalTest&&(env.FULL_APPLICATION_ENABLED!=='true'||env.FULL_SECURITY_APPROVED!=='true'))return reply(503,{error:'Full application intake is not enabled.'});
  if(request.headers.get('Origin')!=='https://'+host)return reply(403,{error:'Invalid origin.'});
  if(!request.headers.get('Content-Type')?.startsWith('multipart/form-data;'))return reply(415,{error:'Invalid submission format.'});
  const size=Number(request.headers.get('Content-Length'));
@@ -30,19 +30,19 @@ export async function submitFull(request,env){
  const age=new Date(now);age.setUTCFullYear(age.getUTCFullYear()-21);
  if(new Date(data.dob)>age||new Date(data.original)>cutoff||new Date(data.issued)>now||new Date(data.expires)<=now||data.original>data.issued)return reply(400,{error:'Check license dates and minimum interstate age.'});
  if(!['CA to MD / NJ','CA to GA','California regional','Flexible'].includes(data.lane))return reply(400,{error:'Invalid lane.'});
- const token=form.get('cf-turnstile-response');if(typeof token!=='string'||!token||token.length>2048)return reply(400,{error:'Complete security check.'});
+ if(!internalTest){const token=form.get('cf-turnstile-response');if(typeof token!=='string'||!token||token.length>2048)return reply(400,{error:'Complete security check.'});
  const check=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token})});
- const result=await check.json();if(!result.success||result.hostname!==host||result.action!=='recruiting-full')return reply(403,{error:'Security check failed.'});
+ const result=await check.json();if(!result.success||result.hostname!==host||result.action!=='recruiting-full')return reply(403,{error:'Security check failed.'});}
  const uploads=[];
  for(const category of categories){const f=form.get(category);const required=category==='cdl_front'||category==='cdl_back'||(category==='previous_cdl'&&new Date(data.issued)>cutoff);if(!f||typeof f==='string'||!f.size){if(required)return reply(400,{error:'Missing document: '+category});continue;}if(f.size>3*1024*1024)return reply(413,{error:'Each document must be under 3 MB.'});const bytes=new Uint8Array(await f.arrayBuffer());const type=fileType(bytes);if(!type)return reply(400,{error:'Unsupported document type.'});uploads.push({category,bytes,type});}
  const key=await getKey(env),id=crypto.randomUUID(),created=now.toISOString(),stored=[];
- const payload=await seal(key,encoder.encode(JSON.stringify({...data,certify:true,submittedAt:created,certification:'I certify that this application was completed by me, and that all entries on it and information in it are true and complete to the best of my knowledge.'})),id);
+ const payload=await seal(key,encoder.encode(JSON.stringify({...data,internalTest,certify:true,submittedAt:created,certification:'I certify that this application was completed by me, and that all entries on it and information in it are true and complete to the best of my knowledge.'})),id);
  try{
  for(const u of uploads){const docId=crypto.randomUUID(),objectKey=id+'/'+docId;await env.DOCUMENTS.put(objectKey,await seal(key,u.bytes,objectKey),{httpMetadata:{contentType:'application/octet-stream'}});stored.push({docId,objectKey,category:u.category,bytes:u.bytes.length});}
  await env.DB.batch([env.DB.prepare("INSERT INTO applications(id,created_at,updated_at,kind,encrypted_payload,application_version) VALUES(?,?,?,'full',?,'full-v1')").bind(id,created,created,payload),...stored.map(u=>env.DB.prepare('INSERT INTO documents(id,application_id,category,object_key,created_at,byte_count) VALUES(?,?,?,?,?,?)').bind(u.docId,id,u.category,u.objectKey,created,u.bytes))]);
  }catch(e){for(const u of stored){try{await env.DOCUMENTS.delete(u.objectKey);}catch{}}return reply(503,{error:'Unable to save application.'});}
  let sent=false;
- try{const r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':id},body:JSON.stringify({from:'Urban Freight Recruiting <recruiting@urbanfreightinc.com>',to:['dispatch@urbanfreightinc.com'],subject:'New full driver application',text:'A complete driver application was received. Reference: '+id+'. Review it through the protected recruiting dashboard.'})});sent=r.ok;}catch{}
+ try{const r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':id},body:JSON.stringify({from:'Urban Freight Recruiting <recruiting@urbanfreightinc.com>',to:['dispatch@urbanfreightinc.com'],subject:internalTest?'TEST — Full driver application':'New full driver application',text:(internalTest?'Fictional test record only. ':'A complete driver application was received. ')+'Reference: '+id+'. Review: https://'+host+'/admin/application?id='+id})});sent=r.ok;}catch{}
  try{await env.DB.prepare('UPDATE applications SET notification_state=? WHERE id=?').bind(sent?'sent':'failed',id).run();}catch{}
  return reply(201,{received:true,reference:id});
 }

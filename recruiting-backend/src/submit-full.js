@@ -12,7 +12,7 @@ function fileType(b){
  if(b.length>=5&&String.fromCharCode(...b.slice(0,5))==='%PDF-')return 'application/pdf';
  return null;
 }
-export async function submitFull(request,env,internalTest=false){
+export async function submitFull(request,env,internalTest=false,browserTest=false){
  // Do not enable until authenticated review, scanning, retention and end-to-end tests are complete.
  if(!internalTest&&(env.FULL_APPLICATION_ENABLED!=='true'||env.FULL_SECURITY_APPROVED!=='true'))return reply(503,{error:'Full application intake is not enabled.'});
  if(request.headers.get('Origin')!=='https://'+host)return reply(403,{error:'Invalid origin.'});
@@ -30,9 +30,10 @@ export async function submitFull(request,env,internalTest=false){
  const age=new Date(now);age.setUTCFullYear(age.getUTCFullYear()-21);
  if(new Date(data.dob)>age||new Date(data.original)>cutoff||new Date(data.issued)>now||new Date(data.expires)<=now||data.original>data.issued)return reply(400,{error:'Check license dates and minimum interstate age.'});
  if(!['CA to MD / NJ','CA to GA','California regional','Flexible'].includes(data.lane))return reply(400,{error:'Invalid lane.'});
- if(!internalTest){const token=form.get('cf-turnstile-response');if(typeof token!=='string'||!token||token.length>2048)return reply(400,{error:'Complete security check.'});
+ if(!internalTest||browserTest){const token=form.get('cf-turnstile-response');if(typeof token!=='string'||!token||token.length>2048)return reply(400,{error:'Complete security check.'});
  const check=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token})});
  const result=await check.json();if(!result.success||result.hostname!==host||result.action!=='recruiting-full')return reply(403,{error:'Security check failed.'});}
+ if(browserTest&&(data.ssn.replace(/-/g,'')!=='000000000'||!data.name.startsWith('TEST ONLY')||!data.email.endsWith('@example.invalid')))return reply(400,{error:'Test mode requires a fictional name beginning TEST ONLY, SSN 000-00-0000 and an @example.invalid email.'});
  const uploads=[];
  for(const category of categories){const f=form.get(category);const required=category==='cdl_front'||category==='cdl_back'||(category==='previous_cdl'&&new Date(data.issued)>cutoff);if(!f||typeof f==='string'||!f.size){if(required)return reply(400,{error:'Missing document: '+category});continue;}if(f.size>3*1024*1024)return reply(413,{error:'Each document must be under 3 MB.'});const bytes=new Uint8Array(await f.arrayBuffer());const type=fileType(bytes);if(!type)return reply(400,{error:'Unsupported document type.'});uploads.push({category,bytes,type});}
  const key=await getKey(env),id=crypto.randomUUID(),created=now.toISOString(),stored=[];

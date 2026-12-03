@@ -1,3 +1,4 @@
+import {fullPage} from './full.js';
 import {submitFull} from './submit-full.js';
 import {getKey,unseal,seal} from './crypto.js';
 const enc=new TextEncoder(),dec=new TextDecoder();
@@ -35,7 +36,7 @@ export async function admin(request,env){
  const {results}=await env.DB.prepare('SELECT id,created_at,status,kind,notification_state,encrypted_payload FROM applications ORDER BY created_at DESC LIMIT 50').all();
  await audit(env,actor,null,'list_applications');
  const rows=[];for(const r of results){const d=await payload(env,r);rows.push('<tr><td><a href="/admin/application?id='+esc(r.id)+'">'+esc(d.name)+'</a></td><td>'+esc(d.years||d.experience)+'</td><td>'+esc(r.status)+'</td><td>'+esc(r.kind)+'</td><td>'+esc(r.created_at.slice(0,10))+'</td><td>'+esc(r.notification_state)+'</td></tr>');}
- return page('<h1>Driver applications</h1><p>Signed in as '+esc(actor)+' · <a href="/cdn-cgi/access/logout">Sign out</a></p><section class="scroll"><form method="post" action="/admin/test"><button>Run system test and send test email</button></form><form method="post" action="/admin/full-test"><button>Run complete fictional application test</button></form><h2>Most recent 50 applications</h2><table><thead><tr><th>Driver</th><th>Experience</th><th>Status</th><th>Type</th><th>Received</th><th>Email</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>'+(!rows.length?'<p>No applications received.</p>':'')+'</section>');
+ return page('<h1>Driver applications</h1><p>Signed in as '+esc(actor)+' · <a href="/cdn-cgi/access/logout">Sign out</a></p><section class="scroll"><form method="post" action="/admin/test"><button>Run system test and send test email</button></form><form method="post" action="/admin/full-test"><button>Run complete fictional application test</button></form><p><a href="/admin/browser-test">Open restricted full browser test</a></p><h2>Most recent 50 applications</h2><table><thead><tr><th>Driver</th><th>Experience</th><th>Status</th><th>Type</th><th>Received</th><th>Email</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>'+(!rows.length?'<p>No applications received.</p>':'')+'</section>');
  }
  if(request.method==='POST'&&path==='/admin/test'){
  if(request.headers.get('Origin')!==url.origin)return new Response('Request origin could not be verified. Reopen /admin and submit again. (ORIGIN-01)',{status:403,headers});
@@ -69,6 +70,14 @@ export async function admin(request,env){
  if(result.status!==201||!uuid.test(outcome.reference||''))return page('<a href="/admin">← Dashboard</a><h1>Full application test failed</h1><section><p>'+esc(outcome.error||'Unknown error')+'</p><p>HTTP '+result.status+'</p></section>');
  await audit(env,actor,outcome.reference,'create_fictional_test');
  return new Response(null,{status:303,headers:{...headers,Location:'/admin/application?id='+outcome.reference}});
+ }
+ if(path==='/admin/browser-test'&&request.method==='GET')return fullPage(true,true);
+ if(path==='/admin/browser-test'&&request.method==='POST'){
+ if(request.headers.get('Origin')!==url.origin)return deny();
+ const response=await submitFull(request,env,true,true);
+ const result=await response.json();
+ if(response.status===201&&uuid.test(result.reference||'')){await audit(env,actor,result.reference,'browser_test_submission');return new Response(null,{status:303,headers:{...headers,Location:'/admin/application?id='+result.reference}});}
+ return page('<h1>Browser test did not complete</h1><section><p>'+esc(result.error||'Unexpected error')+'</p><a href="/admin/browser-test">Return to test form</a></section>');
  }
  const id=url.searchParams.get('id');if(!uuid.test(id||''))return new Response('Not found',{status:404,headers});
  const row=await env.DB.prepare('SELECT * FROM applications WHERE id=?').bind(id).first();if(!row)return new Response('Not found',{status:404,headers});

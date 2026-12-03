@@ -2,3 +2,8 @@ name = "urbanfreight"
 main = "src/index.js"
 compatibility_date = "2026-12-02"
 workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "urbanfreight-recruiting"
+database_id = "9c74c683-f6d1-409f-b93f-05cda2ef40d6"

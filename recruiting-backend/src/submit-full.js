@@ -3,7 +3,7 @@ const host='urbanfreight.urbanfreightinc21.workers.dev';
 const encoder=new TextEncoder();
 const headers={'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8','X-Content-Type-Options':'nosniff'};
 const reply=(status,data)=>new Response(JSON.stringify(data),{status,headers});
-const limits={name:250,phone:32,email:254,dob:10,ssn:11,addresses:12000,start:10,lane:40,cdl:250,state:60,class:20,issued:10,expires:10,original:10,years:3,licenses:12000,experience:12000,employment:12000,accidents:12000,violations:12000,suspensions:12000,signature:250};
+const limits={name:250,phone:32,email:254,dob:10,ssn:11,addresses:12000,start:10,lane:40,cdl:250,state:60,class:20,issued:10,expires:10,years:5,licenses:12000,experience:12000,employment:12000,accidents:12000,violations:12000,suspensions:12000,signature:250};
 const categories=['cdl_front','cdl_back','previous_cdl','medical','mvr'];
 const validDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 function fileType(b){
@@ -23,19 +23,21 @@ export async function submitFull(request,env,internalTest=false,browserTest=fals
  while(true){const {done,value}=await reader.read();if(done)break;received+=value.byteLength;if(received>12*1024*1024){await reader.cancel();return reply(413,{error:'Submission exceeds allowed size.'});}chunks.push(value);}
  const form=await new Response(new Blob(chunks),{headers:{'Content-Type':request.headers.get('Content-Type')}}).formData();
  const data={};
- for(const [k,max] of Object.entries(limits)){const v=form.get(k);if(typeof v!=='string'||!v.trim()||v.length>max||v.includes('\0'))return reply(400,{error:'Invalid or missing field: '+k});data[k]=v.trim();}
+ for(const [k,max] of Object.entries(limits)){const v=form.get(k);if(typeof v!=='string'||!v.trim()||v.length>max||v.includes('\0'))return reply(400,{error:'Invalid or missing field: '+k,field:k});data[k]=v.trim();}
  if(!/^\d{9}$/.test(data.ssn.replace(/-/g,''))||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)||!/^\+?[\d(). -]{7,32}$/.test(data.phone)||!/^\d+(\.\d+)?$/.test(data.years)||Number(data.years)<2||Number(data.years)>80||data.class.toUpperCase()!=='A'||data.name.toLowerCase()!==data.signature.toLowerCase()||form.get('certify')!=='yes')return reply(400,{error:'Check eligibility, signature and contact information.'});
- for(const k of ['dob','start','issued','expires','original'])if(!validDate(data[k]))return reply(400,{error:'Invalid date: '+k});
+ for(const k of ['dob','start','issued','expires'])if(!validDate(data[k]))return reply(400,{error:'Invalid date: '+k,field:k});
  const now=new Date();const cutoff=new Date(now);cutoff.setUTCFullYear(cutoff.getUTCFullYear()-2);
  const age=new Date(now);age.setUTCFullYear(age.getUTCFullYear()-21);
- if(new Date(data.dob)>age||new Date(data.original)>cutoff||new Date(data.issued)>now||new Date(data.expires)<=now||data.original>data.issued)return reply(400,{error:'Check license dates and minimum interstate age.'});
+ if(new Date(data.dob)>age)return reply(400,{error:'Interstate drivers must be at least 21.',field:'dob'});
+ if(new Date(data.issued)>now)return reply(400,{error:'Current CDL issue date cannot be in the future.',field:'issued'});
+ if(new Date(data.expires)<=now||data.expires<=data.issued)return reply(400,{error:'Enter a valid CDL expiration date after the issue date and today.',field:'expires'});
  if(!['CA to MD / NJ','CA to GA','California regional','Flexible'].includes(data.lane))return reply(400,{error:'Invalid lane.'});
  if(!internalTest||browserTest){const token=form.get('cf-turnstile-response');if(typeof token!=='string'||!token||token.length>2048)return reply(400,{error:'Complete security check.'});
  const check=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token})});
  const result=await check.json();if(!result.success||result.hostname!==host||result.action!=='recruiting-full')return reply(403,{error:'Security check failed.'});}
  if(browserTest&&(data.ssn.replace(/-/g,'')!=='000000000'||!data.name.startsWith('TEST ONLY')||!data.email.endsWith('@example.invalid')))return reply(400,{error:'Test mode requires a fictional name beginning TEST ONLY, SSN 000-00-0000 and an @example.invalid email.'});
  const uploads=[];
- for(const category of categories){const f=form.get(category);const required=category==='cdl_front'||category==='cdl_back'||(category==='previous_cdl'&&new Date(data.issued)>cutoff);if(!f||typeof f==='string'||!f.size){if(required)return reply(400,{error:'Missing document: '+category});continue;}if(f.size>3*1024*1024)return reply(413,{error:'Each document must be under 3 MB.'});const bytes=new Uint8Array(await f.arrayBuffer());const type=fileType(bytes);if(!type)return reply(400,{error:'Unsupported document type.'});uploads.push({category,bytes,type});}
+ for(const category of categories){const f=form.get(category);const required=category==='cdl_front'||category==='cdl_back'||(category==='previous_cdl'&&new Date(data.issued)>cutoff);if(!f||typeof f==='string'||!f.size){if(required)return reply(400,{error:'Missing document: '+category,field:category});continue;}if(f.size>3*1024*1024)return reply(413,{error:'Each document must be under 3 MB.'});const bytes=new Uint8Array(await f.arrayBuffer());const type=fileType(bytes);if(!type)return reply(400,{error:'Unsupported document type.'});uploads.push({category,bytes,type});}
  const key=await getKey(env),id=crypto.randomUUID(),created=now.toISOString(),stored=[];
  const payload=await seal(key,encoder.encode(JSON.stringify({...data,internalTest,certify:true,submittedAt:created,certification:'I certify that this application was completed by me, and that all entries on it and information in it are true and complete to the best of my knowledge.'})),id);
  try{

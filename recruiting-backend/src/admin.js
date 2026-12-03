@@ -2,7 +2,7 @@ import {getKey,unseal,seal} from './crypto.js';
 const enc=new TextEncoder(),dec=new TextDecoder();
 const b64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
+const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
 const deny=()=>new Response('Authorized recruiting personnel only.',{status:403,headers});
 export async function identity(request,env){
  try{
@@ -28,7 +28,7 @@ function page(body){return new Response('<!doctype html><html lang="en"><meta ch
 async function audit(env,actor,id,action){await env.DB.prepare('INSERT INTO audit_events(id,application_id,actor,action,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),id,actor,action,new Date().toISOString()).run();}
 async function payload(env,row){return JSON.parse(dec.decode(await unseal(await getKey(env),row.encrypted_payload,row.id)));}
 export async function admin(request,env){
- const actor=await identity(request,env);if(!actor)return deny();
+ const actor=await identity(request,env);if(!actor)return new Response('Administrator session could not be verified. Reopen /admin and sign in again. (AUTH-01)',{status:403,headers});
  const url=new URL(request.url),path=url.pathname;
  if(request.method==='GET'&&(path==='/admin'||path==='/admin/')){
  const {results}=await env.DB.prepare('SELECT id,created_at,status,kind,notification_state,encrypted_payload FROM applications ORDER BY created_at DESC LIMIT 50').all();
@@ -37,7 +37,7 @@ export async function admin(request,env){
  return page('<h1>Driver applications</h1><p>Signed in as '+esc(actor)+' · <a href="/cdn-cgi/access/logout">Sign out</a></p><section class="scroll"><form method="post" action="/admin/test"><button>Run system test and send test email</button></form><h2>Most recent 50 applications</h2><table><thead><tr><th>Driver</th><th>Experience</th><th>Status</th><th>Type</th><th>Received</th><th>Email</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>'+(!rows.length?'<p>No applications received.</p>':'')+'</section>');
  }
  if(request.method==='POST'&&path==='/admin/test'){
- if(request.headers.get('Origin')!==url.origin)return deny();
+ if(request.headers.get('Origin')!==url.origin)return new Response('Request origin could not be verified. Reopen /admin and submit again. (ORIGIN-01)',{status:403,headers});
  const id='recruiting-test',objectKey='internal-tests/'+crypto.randomUUID();
  let db=false,storage=false,email=false,cleanup=true;
  try{
@@ -76,7 +76,7 @@ export async function admin(request,env){
  return new Response(bytes,{headers:{...headers,'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="document-'+doc+'.'+ext+'"'}});
  }
  if(request.method==='POST'&&path==='/admin/status'){
- if(request.headers.get('Origin')!==url.origin)return deny();
+ if(request.headers.get('Origin')!==url.origin)return new Response('Request origin could not be verified. Reopen /admin and submit again. (ORIGIN-01)',{status:403,headers});
  const raw=await request.text();if(raw.length>512)return deny();const status=new URLSearchParams(raw).get('status');if(!statuses.includes(status))return deny();
  const now=new Date().toISOString();await env.DB.batch([env.DB.prepare('UPDATE applications SET status=?,updated_at=? WHERE id=?').bind(status,now,id),env.DB.prepare('INSERT INTO audit_events(id,application_id,actor,action,created_at) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),id,actor,'status:'+status,now)]);
  return new Response(null,{status:303,headers:{...headers,Location:'/admin/application?id='+id}});

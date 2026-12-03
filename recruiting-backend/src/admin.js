@@ -1,4 +1,4 @@
-import {getKey,unseal} from './crypto.js';
+import {getKey,unseal,seal} from './crypto.js';
 const enc=new TextEncoder(),dec=new TextDecoder();
 const b64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -34,7 +34,24 @@ export async function admin(request,env){
  const {results}=await env.DB.prepare('SELECT id,created_at,status,kind,notification_state,encrypted_payload FROM applications ORDER BY created_at DESC LIMIT 50').all();
  await audit(env,actor,null,'list_applications');
  const rows=[];for(const r of results){const d=await payload(env,r);rows.push('<tr><td><a href="/admin/application?id='+esc(r.id)+'">'+esc(d.name)+'</a></td><td>'+esc(d.years||d.experience)+'</td><td>'+esc(r.status)+'</td><td>'+esc(r.kind)+'</td><td>'+esc(r.created_at.slice(0,10))+'</td><td>'+esc(r.notification_state)+'</td></tr>');}
- return page('<h1>Driver applications</h1><p>Signed in as '+esc(actor)+' · <a href="/cdn-cgi/access/logout">Sign out</a></p><section class="scroll"><h2>Most recent 50 applications</h2><table><thead><tr><th>Driver</th><th>Experience</th><th>Status</th><th>Type</th><th>Received</th><th>Email</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>'+(!rows.length?'<p>No applications received.</p>':'')+'</section>');
+ return page('<h1>Driver applications</h1><p>Signed in as '+esc(actor)+' · <a href="/cdn-cgi/access/logout">Sign out</a></p><section class="scroll"><form method="post" action="/admin/test"><button>Run system test and send test email</button></form><h2>Most recent 50 applications</h2><table><thead><tr><th>Driver</th><th>Experience</th><th>Status</th><th>Type</th><th>Received</th><th>Email</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>'+(!rows.length?'<p>No applications received.</p>':'')+'</section>');
+ }
+ if(request.method==='POST'&&path==='/admin/test'){
+ if(request.headers.get('Origin')!==url.origin)return deny();
+ const id='recruiting-test',objectKey='internal-tests/'+crypto.randomUUID();
+ let db=false,storage=false,email=false,cleanup=true;
+ try{
+ const key=await getKey(env),sample=enc.encode('Fictional recruiting system test — no applicant information');
+ const sealed=await seal(key,sample,objectKey);
+ await env.DOCUMENTS.put(objectKey,sealed);
+ const object=await env.DOCUMENTS.get(objectKey);
+ storage=!!object&&dec.decode(await unseal(key,await object.text(),objectKey))===dec.decode(sample);
+ const row=await env.DB.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('applications','documents','audit_events')").first();
+ db=row?.n===3;
+ await audit(env,actor,null,'recruiting_connectivity_test');
+ if(db&&storage){const r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:'Urban Freight Recruiting <recruiting@urbanfreightinc.com>',to:['dispatch@urbanfreightinc.com'],subject:'Urban Freight recruiting — system test',text:'This is a system test only. No real driver information was collected. Database and encrypted storage checks passed.'})});email=r.ok;}
+ }catch{}finally{try{await env.DOCUMENTS.delete(objectKey);}catch{cleanup=false;}}
+ return page('<a href="/admin">← Dashboard</a><h1>System test results</h1><section><p>Database schema and audit write: '+(db?'PASS':'CHECK REQUIRED')+'</p><p>Encrypted file write/read: '+(storage?'PASS':'CHECK REQUIRED')+'</p><p>Resend accepted test email: '+(email?'PASS':'CHECK REQUIRED')+'</p><p>Temporary object cleanup: '+(cleanup?'PASS':'CHECK REQUIRED')+'</p><p>Verify the test message arrived in your dispatch inbox. Public intake remains disabled.</p></section>');
  }
  const id=url.searchParams.get('id');if(!uuid.test(id||''))return new Response('Not found',{status:404,headers});
  const row=await env.DB.prepare('SELECT * FROM applications WHERE id=?').bind(id).first();if(!row)return new Response('Not found',{status:404,headers});

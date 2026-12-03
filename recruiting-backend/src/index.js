@@ -1,9 +1,11 @@
+import { submitFull } from './submit-full.js';
 import { fullPage } from './full.js';
 import { interestPage, submitInterest } from './interest.js';
 import { testKey } from './crypto.js';
 export default { async fetch(request, env) {
  const path = new URL(request.url).pathname;
  if (request.method === 'GET' && path === '/apply') return fullPage();
+ if (request.method === 'POST' && path === '/full-application') { try { return await submitFull(request,env); } catch { return new Response(JSON.stringify({error:'Submission unavailable. Contact recruiting.'}),{status:503,headers}); } }
  if (request.method === 'POST' && path === '/interest') { try { return await submitInterest(request,env); } catch { return new Response('Submission could not be completed. Please contact recruiting.',{status:503,headers:{'Cache-Control':'no-store','Content-Type':'text/plain; charset=utf-8'}}); } }
  const headers = {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
  if (request.method === 'GET' && (path === '/' || path === '/health')) {

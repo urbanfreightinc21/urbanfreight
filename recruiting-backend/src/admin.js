@@ -1,3 +1,4 @@
+import {submitFull} from './submit-full.js';
 import {getKey,unseal,seal} from './crypto.js';
 const enc=new TextEncoder(),dec=new TextDecoder();
 const b64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
@@ -34,7 +35,7 @@ export async function admin(request,env){
  const {results}=await env.DB.prepare('SELECT id,created_at,status,kind,notification_state,encrypted_payload FROM applications ORDER BY created_at DESC LIMIT 50').all();
  await audit(env,actor,null,'list_applications');
  const rows=[];for(const r of results){const d=await payload(env,r);rows.push('<tr><td><a href="/admin/application?id='+esc(r.id)+'">'+esc(d.name)+'</a></td><td>'+esc(d.years||d.experience)+'</td><td>'+esc(r.status)+'</td><td>'+esc(r.kind)+'</td><td>'+esc(r.created_at.slice(0,10))+'</td><td>'+esc(r.notification_state)+'</td></tr>');}
- return page('<h1>Driver applications</h1><p>Signed in as '+esc(actor)+' · <a href="/cdn-cgi/access/logout">Sign out</a></p><section class="scroll"><form method="post" action="/admin/test"><button>Run system test and send test email</button></form><h2>Most recent 50 applications</h2><table><thead><tr><th>Driver</th><th>Experience</th><th>Status</th><th>Type</th><th>Received</th><th>Email</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>'+(!rows.length?'<p>No applications received.</p>':'')+'</section>');
+ return page('<h1>Driver applications</h1><p>Signed in as '+esc(actor)+' · <a href="/cdn-cgi/access/logout">Sign out</a></p><section class="scroll"><form method="post" action="/admin/test"><button>Run system test and send test email</button></form><form method="post" action="/admin/full-test"><button>Run complete fictional application test</button></form><h2>Most recent 50 applications</h2><table><thead><tr><th>Driver</th><th>Experience</th><th>Status</th><th>Type</th><th>Received</th><th>Email</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>'+(!rows.length?'<p>No applications received.</p>':'')+'</section>');
  }
  if(request.method==='POST'&&path==='/admin/test'){
  if(request.headers.get('Origin')!==url.origin)return new Response('Request origin could not be verified. Reopen /admin and submit again. (ORIGIN-01)',{status:403,headers});
@@ -52,6 +53,22 @@ export async function admin(request,env){
  if(db&&storage){const r=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:'Urban Freight Recruiting <recruiting@urbanfreightinc.com>',to:['dispatch@urbanfreightinc.com'],subject:'Urban Freight recruiting — system test',text:'This is a system test only. No real driver information was collected. Database and encrypted storage checks passed.'})});email=r.ok;}
  }catch{}finally{try{await env.DOCUMENTS.delete(objectKey);}catch{cleanup=false;}}
  return page('<a href="/admin">← Dashboard</a><h1>System test results</h1><section><p>Database schema and audit write: '+(db?'PASS':'CHECK REQUIRED')+'</p><p>Encrypted file write/read: '+(storage?'PASS':'CHECK REQUIRED')+'</p><p>Resend accepted test email: '+(email?'PASS':'CHECK REQUIRED')+'</p><p>Temporary object cleanup: '+(cleanup?'PASS':'CHECK REQUIRED')+'</p><p>Verify the test message arrived in your dispatch inbox. Public intake remains disabled.</p></section>');
+ }
+ if(request.method==='POST'&&path==='/admin/full-test'){
+ if(request.headers.get('Origin')!==url.origin)return deny();
+ const f=new FormData();
+ const date=(years)=>{const d=new Date();d.setUTCFullYear(d.getUTCFullYear()+years);return d.toISOString().slice(0,10);};
+ const values={name:'TEST ONLY — Fictional Driver',phone:'202-555-0142',email:'fictional@example.invalid',dob:date(-35),ssn:'000-00-0000',addresses:'Fictional address — test only; three years',start:date(0),lane:'Flexible',cdl:'TEST-NOT-A-LICENSE',state:'CA',class:'A',issued:date(-3),expires:date(2),original:date(-8),years:'8',licenses:'Test license only',experience:'Fictional tractor trailer and reefer experience, eight years',employment:'Fictional employment history for testing only',accidents:'None — fictional test',violations:'None — fictional test',suspensions:'None — fictional test',signature:'TEST ONLY — Fictional Driver',certify:'yes'};
+ for(const [k,v] of Object.entries(values))f.append(k,v);
+ const png=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aO1sAAAAASUVORK5CYII='),c=>c.charCodeAt(0));
+ for(const category of ['cdl_front','cdl_back','previous_cdl','medical','mvr'])f.append(category,new Blob([png],{type:'image/png'}),'fictional-test.png');
+ const generated=new Request(url.origin+'/full-application',{method:'POST',headers:{Origin:url.origin},body:f});
+ const bytes=await generated.arrayBuffer();
+ const result=await submitFull(new Request(url.origin+'/full-application',{method:'POST',headers:{Origin:url.origin,'Content-Type':generated.headers.get('Content-Type'),'Content-Length':String(bytes.byteLength)},body:bytes}),env,true);
+ const outcome=await result.json();
+ if(result.status!==201||!uuid.test(outcome.reference||''))return page('<a href="/admin">← Dashboard</a><h1>Full application test failed</h1><section><p>'+esc(outcome.error||'Unknown error')+'</p><p>HTTP '+result.status+'</p></section>');
+ await audit(env,actor,outcome.reference,'create_fictional_test');
+ return new Response(null,{status:303,headers:{...headers,Location:'/admin/application?id='+outcome.reference}});
  }
  const id=url.searchParams.get('id');if(!uuid.test(id||''))return new Response('Not found',{status:404,headers});
  const row=await env.DB.prepare('SELECT * FROM applications WHERE id=?').bind(id).first();if(!row)return new Response('Not found',{status:404,headers});

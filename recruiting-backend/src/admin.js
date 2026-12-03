@@ -89,18 +89,20 @@ export async function admin(request,env){
  await audit(env,actor,id,'view_application');const d=await payload(env,row);
  const {results:docs}=await env.DB.prepare('SELECT id,category,byte_count FROM documents WHERE application_id=?').bind(id).all();
  const groups=[['Personal and contact information',['name','phone','email','dob','ssn','addresses','start','lane']],['CDL and qualifications',['cdl','state','class','issued','expires','original','years','licenses','experience']],['Employment and driving history',['employment','accidents','violations','suspensions']],['Certification',['signature','certify','submittedAt','certification']]];const values=groups.map(([title,keys])=>'<h3>'+esc(title)+'</h3><dl class="details">'+keys.filter(k=>Object.hasOwn(d,k)).map(k=>'<div><dt>'+esc(labels[k])+'</dt><dd>'+esc(k==='ssn'?'•••-••-'+String(d[k]).slice(-4):d[k])+'</dd></div>').join('')+'</dl>').join('');
- return page('<a href="/admin">← All applications</a><h1>'+esc(d.name)+'</h1><small>'+esc(id)+'</small><section><h2>Hiring status</h2><form method="post" action="/admin/status?id='+esc(id)+'"><select name="status">'+statuses.map(s=>'<option'+(s===row.status?' selected':'')+'>'+esc(s)+'</option>').join('')+'</select> <button>Update status</button></form></section><section><h2>Application details</h2>'+values+'<p><a href="/admin/record?id='+esc(id)+'">Download complete confidential application (includes SSN)</a></p></section><section><h2>Supporting documents</h2><p class="muted">Confidential attachments. Download only to an authorized device; scan before opening. Do not forward through ordinary email.</p>'+docs.map(x=>'<p><a href="/admin/document?id='+esc(id)+'&amp;doc='+esc(x.id)+'">'+esc(docLabels[x.category]||x.category)+'</a> · '+esc(x.byte_count)+' bytes</p>').join('')+'</section>');
+ return page('<a href="/admin">← All applications</a><h1>'+esc(d.name)+'</h1><small>'+esc(id)+'</small><section><h2>Hiring status</h2><form method="post" action="/admin/status?id='+esc(id)+'"><select name="status">'+statuses.map(s=>'<option'+(s===row.status?' selected':'')+'>'+esc(s)+'</option>').join('')+'</select> <button>Update status</button></form></section><section><h2>Application details</h2>'+values+'<p><a href="/admin/record?id='+esc(id)+'">Download complete confidential application (includes SSN)</a></p></section><section><h2>Supporting documents</h2><p class="muted">Confidential attachments are unscanned. Save only to an authorized device with current antivirus protection, scan before opening, and never forward through ordinary email. This system does not certify files as malware-free.</p>'+docs.map(x=>'<form method="post" action="/admin/document?id='+esc(id)+'&amp;doc='+esc(x.id)+'"><p><strong>'+esc(docLabels[x.category]||x.category)+'</strong> · '+esc(x.byte_count)+' bytes · Unscanned</p><label><input type="checkbox" name="ack" value="yes" required> I will save this file to a protected device and scan it before opening.</label> <button>Download for local security scan</button></form>').join('')+'</section>');
  }
  if(request.method==='GET'&&path==='/admin/record'){
  await audit(env,actor,id,'download_full_record');const d=await payload(env,row);
  return new Response(JSON.stringify({reference:id,version:row.application_version,status:row.status,application:d},null,2),{headers:{...headers,'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="application-'+id+'.json"'}});
  }
- if(request.method==='GET'&&path==='/admin/document'){
+ if(request.method==='POST'&&path==='/admin/document'){
+ if(request.headers.get('Origin')!==url.origin)return deny();
+ const raw=await request.text();if(raw.length>128||new URLSearchParams(raw).get('ack')!=='yes')return deny();
  const doc=url.searchParams.get('doc');if(!uuid.test(doc||''))return new Response('Not found',{status:404,headers});
  const r=await env.DB.prepare('SELECT * FROM documents WHERE id=? AND application_id=?').bind(doc,id).first();if(!r)return new Response('Not found',{status:404,headers});
  const obj=await env.DOCUMENTS.get(r.object_key);if(!obj)return new Response('Not found',{status:404,headers});
  const bytes=await unseal(await getKey(env),await obj.text(),r.object_key);
- await audit(env,actor,id,'download_document:'+doc);
+ await audit(env,actor,id,'download_unscanned_document_for_review:'+doc);
  // Never render applicant-supplied content inline.
  const ext=bytes[0]===137?'png':bytes[0]===255?'jpg':'pdf';
  return new Response(bytes,{headers:{...headers,'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="document-'+doc+'.'+ext+'"'}});

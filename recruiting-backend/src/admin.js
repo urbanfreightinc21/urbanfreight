@@ -75,6 +75,7 @@ export async function admin(request,env){
  if(path==='/admin/browser-test'&&request.method==='POST'){
  if(request.headers.get('Origin')!==url.origin)return deny();
  const response=await submitFull(request,env,true,true);
+ if(request.headers.get('Accept')==='application/json')return response;
  const result=await response.json();
  if(response.status===201&&uuid.test(result.reference||'')){await audit(env,actor,result.reference,'browser_test_submission');return new Response(null,{status:303,headers:{...headers,Location:'/admin/application?id='+result.reference}});}
  return page('<h1>Browser test did not complete</h1><section><p>'+esc(result.error||'Unexpected error')+'</p><a href="/admin/browser-test">Return to test form</a></section>');
